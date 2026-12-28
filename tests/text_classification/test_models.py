@@ -308,12 +308,17 @@ class TestKerasInitialisation:
             config = MockModelConfig()
             config.architecture = architecture
             model = getModel(config, MockTrainingConfig())
-            for name, parameter in model.named_parameters():
-                if "bias" in name:
-                    assert torch.count_nonzero(parameter) == 0, name
             recurrent = next(m for m in model.modules() if isinstance(m, (torch.nn.GRU, torch.nn.LSTM)))
-            gate = recurrent.weight_hh_l0.data.chunk(3 if isinstance(recurrent, torch.nn.GRU) else 4, 0)[0]
-            assert torch.allclose(gate @ gate.T, torch.eye(gate.shape[0]), atol=1e-5)
+            for name, parameter in model.named_parameters():
+                if "bias" in name and not (isinstance(recurrent, torch.nn.LSTM) and "bias_ih" in name):
+                    assert torch.count_nonzero(parameter) == 0, name
+            if isinstance(recurrent, torch.nn.LSTM):
+                # the forget gate, the second of the four, starts at one
+                gates = recurrent.bias_ih_l0.data.chunk(4, 0)
+                assert [gate.unique().tolist() for gate in gates] == [[0.0], [1.0], [0.0], [0.0]]
+            # one orthogonal kernel for all the gates
+            kernel = recurrent.weight_hh_l0.data
+            assert torch.allclose(kernel.T @ kernel, torch.eye(kernel.shape[1]), atol=1e-5)
 
     def test_the_gru_classifiers_use_the_optimizer_of_their_keras_version(self):
         for architecture, optimizer, max_grad_norm in [

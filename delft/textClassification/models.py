@@ -24,6 +24,7 @@ import torch.nn.functional as F
 
 from delft.textClassification.config import DEFAULT_TRANSFORMER_NAME
 from delft.textClassification.features import features_size, features_vocabulary
+from delft.utilities.keras_init import init_like_keras
 from delft.utilities.recurrent import KerasDropoutGRU, KerasDropoutLSTM
 from delft.utilities.transformer_models import load_transformer
 
@@ -866,30 +867,3 @@ def getModel(model_config, training_config, load_pretrained_weights=True, local_
     model = model_class(model_config, training_config)
     init_like_keras(model)
     return model
-
-
-def init_like_keras(model):
-    """
-    Initialise the dense, convolutional and recurrent layers of ``model`` as Keras does,
-    with which these architectures were tuned: Glorot uniform kernels, orthogonal
-    recurrent kernels, one for each gate, and zero biases. With the PyTorch defaults,
-    the GRU classifiers learnt so slowly that early stopping kept a model of the first
-    epochs, which predicted the most frequent classes only (license classifier).
-    Embedding layers are left as they are.
-    """
-    for module in model.modules():
-        if isinstance(module, (nn.Linear, nn.Conv1d)):
-            nn.init.xavier_uniform_(module.weight)
-            if module.bias is not None:
-                nn.init.zeros_(module.bias)
-        elif isinstance(module, (nn.GRU, nn.LSTM)):
-            gates = 3 if isinstance(module, nn.GRU) else 4
-            for name, parameter in module.named_parameters():
-                if name.startswith("weight_ih"):
-                    for gate in parameter.data.chunk(gates, 0):
-                        nn.init.xavier_uniform_(gate)
-                elif name.startswith("weight_hh"):
-                    for gate in parameter.data.chunk(gates, 0):
-                        nn.init.orthogonal_(gate)
-                else:
-                    nn.init.zeros_(parameter)

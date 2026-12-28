@@ -24,6 +24,7 @@ import torch.nn as nn
 
 from delft.sequenceLabelling.config import ModelConfig
 from delft.utilities.crf_pytorch import CRF, ChainCRF
+from delft.utilities.keras_init import init_like_keras
 from delft.utilities.recurrent import KerasDropoutGRU, KerasDropoutLSTM
 from delft.utilities.transformer_models import load_transformer
 
@@ -1646,6 +1647,9 @@ def get_model(
 
     # BERT models take additional arguments
     if architecture.startswith("BERT"):
-        return model_class(config, ntags, load_pretrained_weights, local_path)
+        model = model_class(config, ntags, load_pretrained_weights, local_path)
+        init_like_keras(model, skip=(model.transformer,))
     else:
-        return model_class(config, ntags)
+        model = model_class(config, ntags)
+        init_like_keras(model)
+    return model

@@ -320,13 +320,14 @@ class CRF(nn.Module):
             self.transitions = nn.Parameter(torch.empty(num_tags, num_tags))
             self.start_transitions = nn.Parameter(torch.empty(num_tags))
             self.end_transitions = nn.Parameter(torch.empty(num_tags))
-            self._reset_parameters()
+        self._reset_parameters()
 
     def _reset_parameters(self):
-        """Initialize transitions with uniform distribution."""
-        nn.init.uniform_(self.transitions, -0.1, 0.1)
-        nn.init.uniform_(self.start_transitions, -0.1, 0.1)
-        nn.init.uniform_(self.end_transitions, -0.1, 0.1)
+        """Initialize the transitions as the CRF layer of TensorFlow Addons did: orthogonal, with zero boundaries."""
+        parameters = self.crf if HAS_TORCHCRF else self
+        nn.init.orthogonal_(parameters.transitions)
+        nn.init.zeros_(parameters.start_transitions)
+        nn.init.zeros_(parameters.end_transitions)
 
     def forward(
         self,
