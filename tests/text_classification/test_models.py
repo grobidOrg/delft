@@ -5,6 +5,7 @@ Tests for text classification models in delft/textClassification/models.py
 import logging
 
 import numpy as np
+import pytest
 import torch
 
 from delft.textClassification.models import (
@@ -307,12 +308,17 @@ class TestKerasInitialisation:
             config = MockModelConfig()
             config.architecture = architecture
             model = getModel(config, MockTrainingConfig())
-            for name, parameter in model.named_parameters():
-                if "bias" in name:
-                    assert torch.count_nonzero(parameter) == 0, name
             recurrent = next(m for m in model.modules() if isinstance(m, (torch.nn.GRU, torch.nn.LSTM)))
-            gate = recurrent.weight_hh_l0.data.chunk(3 if isinstance(recurrent, torch.nn.GRU) else 4, 0)[0]
-            assert torch.allclose(gate @ gate.T, torch.eye(gate.shape[0]), atol=1e-5)
+            for name, parameter in model.named_parameters():
+                if "bias" in name and not (isinstance(recurrent, torch.nn.LSTM) and "bias_ih" in name):
+                    assert torch.count_nonzero(parameter) == 0, name
+            if isinstance(recurrent, torch.nn.LSTM):
+                # the forget gate, the second of the four, starts at one
+                gates = recurrent.bias_ih_l0.data.chunk(4, 0)
+                assert [gate.unique().tolist() for gate in gates] == [[0.0], [1.0], [0.0], [0.0]]
+            # one orthogonal kernel for all the gates
+            kernel = recurrent.weight_hh_l0.data
+            assert torch.allclose(kernel.T @ kernel, torch.eye(kernel.shape[1]), atol=1e-5)
 
     def test_the_gru_classifiers_use_the_optimizer_of_their_keras_version(self):
         for architecture, optimizer, max_grad_norm in [
@@ -324,3 +330,30 @@ class TestKerasInitialisation:
         ]:
             assert MODEL_REGISTRY[architecture].optimizer_name == optimizer
             assert MODEL_REGISTRY[architecture].max_grad_norm == max_grad_norm
+
+
+class TestRecurrentLayersDropout:
+    """The dropout of nn.LSTM and nn.GRU does nothing in a single layer: Keras dropped inputs and state."""
+
+    @pytest.mark.parametrize(
+        "architecture", ["lstm", "bidLstm_simple", "cnn2", "cnn3", "lstm_cnn", "gru", "gru_simple", "gru_lstm"]
+    )
+    def test_the_recurrent_layers_drop_their_inputs_and_state(self, architecture):
+        config = MockModelConfig(dropout_rate=0.4)
+        config.architecture = architecture
+        model = getModel(config, MockTrainingConfig())
+        layers = [module for module in model.modules() if isinstance(module, torch.nn.RNNBase)]
+        assert layers
+        for layer in layers:
+            assert (layer.input_dropout, layer.recurrent_dropout) == (0.4, 0.4)
+
+        model.train()
+        outputs = model(torch.randn(2, 50, 100), torch.zeros(2, 3))
+        outputs["loss"].backward()
+        for layer in layers:
+            assert all(torch.count_nonzero(parameter.grad) for parameter in layer.parameters())
+
+    def test_the_gru_of_cnn_has_no_dropout_as_under_keras(self):
+        config = MockModelConfig()
+        config.architecture = "cnn"
+        assert type(getModel(config, MockTrainingConfig()).gru) is torch.nn.GRU
