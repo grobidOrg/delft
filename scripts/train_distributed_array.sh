@@ -32,6 +32,10 @@
 # architecture of every model first, then the whole matrix once these tasks are done, e.g.
 #   ARRAY_SPEC=0-43:4 train_distributed_array.sh train scibert-contextual
 #
+# This file is the same on dev (PyTorch) and on master (TensorFlow), apart from the line
+# FRAMEWORK=... below, which picks the container, the partitions, and what to do where the
+# TensorFlow tagger lacks an option. Change it on dev first, then copy it to master.
+#
 # Environment overrides:
 #   TASKS              grobid only: space-separated subset of the rows of GROBID_TASKS, each given as
 #                      <model> (all its architectures) or <model>:<architecture> (default: all).
@@ -68,7 +72,9 @@
 #                      e.g. "--max-epoch 50 --patience 10"
 #   FOLD_COUNT         nfold only: folds of the cross-validation of every task (default: 10)
 #   SUFFIX             appended to the model name of every task, after the one the profile
-#                      or the sweep builds (train and train-eval have none by default)
+#                      or the sweep builds (train and train-eval have none by default). The
+#                      TensorFlow models have no suffix in their name: they are saved in
+#                      data/models/sequenceLabelling/<suffix>/ instead
 #   ACTION             sweep only: the tagger action (default: train_eval)
 #   WANDB              sweep: when "false", do not add --wandb (default: true); grobid: when
 #                      "true", add it (default: false)
@@ -86,13 +92,28 @@
 #   PARTITIONS         comma-separated partitions
 #   CPUS_PER_TASK      CPU cores per task, for the data loading workers (default: 6)
 #   MEMORY             host memory per task (default: 100G)
-#   TIME_LIMIT         wall-clock limit per task (default: 1-00:00, 3-00:00 for grobid)
+#   TIME_LIMIT         wall-clock limit per task (default: 1-00:00, and 3-00:00 for grobid or
+#                      with TensorFlow)
 #   SBATCH_EXTRA       any further sbatch options, as one string
 
 set -euo pipefail
 
+FRAMEWORK=pytorch # pytorch on dev, tensorflow on master: the only line that differs
+
+case "$FRAMEWORK" in
+    pytorch)
+        DEFAULT_IMAGE=/netscratch/lfoppiano/enroot/delft-pytorch.sqsh
+        DEFAULT_PARTITIONS=RTX3090,RTXA6000,RTXB6000,L40S
+        DEFAULT_TIME_LIMIT=1-00:00
+        ;;
+    tensorflow)
+        DEFAULT_IMAGE=/netscratch/lfoppiano/enroot/tensorflow-2.17.2-gpu-delft-updated.sqsh
+        DEFAULT_PARTITIONS=V100-32GB,RTX3090,RTXA6000
+        DEFAULT_TIME_LIMIT=3-00:00
+        ;;
+esac
+
 # The tasks of the grobid profile: model, architecture, batch size, maximum sequence length.
-# Keep it the same on dev and on master (TensorFlow), so that both train the same models.
 GROBID_TASKS=(
     "header                    BidLSTM_ChainCRF_FEATURES  3   3000"
     "header                    BidLSTM_CRF_FEATURES       3   3000"
@@ -112,11 +133,11 @@ GROBID_TASKS=(
     "funding-acknowledgement   BidLSTM_ChainCRF_FEATURES  30  800"
 )
 
-CONTAINER_IMAGE=${CONTAINER_IMAGE-/netscratch/lfoppiano/enroot/delft-pytorch.sqsh}
+CONTAINER_IMAGE=${CONTAINER_IMAGE-$DEFAULT_IMAGE}
 # the tasks run in the checkout this script is part of, unless told otherwise
 CONTAINER_WORKDIR=${CONTAINER_WORKDIR:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)}
 CONTAINER_MOUNTS=${CONTAINER_MOUNTS:-"/netscratch:/netscratch,$HOME:$HOME"}
-PARTITIONS=${PARTITIONS:-RTX3090,RTXA6000,RTXB6000,L40S}
+PARTITIONS=${PARTITIONS:-$DEFAULT_PARTITIONS}
 CPUS_PER_TASK=${CPUS_PER_TASK:-6}
 MEMORY=${MEMORY:-100G}
 SBATCH_EXTRA=${SBATCH_EXTRA:-}
@@ -200,7 +221,7 @@ if [[ "$PROFILE" == grobid ]]; then
 fi
 ITERATIONS=${ITERATIONS:-1}
 WANDB=${WANDB:-true}
-TIME_LIMIT=${TIME_LIMIT:-1-00:00}
+TIME_LIMIT=${TIME_LIMIT:-$DEFAULT_TIME_LIMIT}
 MAX_PARALLEL_JOBS=${MAX_PARALLEL_JOBS:-4}
 
 DEFAULT_ARCHITECTURES=(BidLSTM_CRF BidLSTM_CRF_FEATURES BidLSTM_ChainCRF BidLSTM_ChainCRF_FEATURES)
@@ -211,6 +232,15 @@ DEFAULT_TRANSFORMERS=(
     microsoft/deberta-v3-base
     michiyasunaga/LinkBERT-base
 )
+if [[ "$FRAMEWORK" == tensorflow ]]; then
+    # transformers has no TensorFlow version of ModernBERT
+    DEFAULT_TRANSFORMERS=(
+        allenai/scibert_scivocab_cased
+        allenai/scibert_scivocab_uncased
+        microsoft/deberta-v3-base
+        michiyasunaga/LinkBERT-base
+    )
+fi
 
 # A list of a profile in the global LIST: the space-separated one given in the environment
 # when there is one, else the default.
@@ -251,6 +281,19 @@ join_suffix() {
         joined+="${joined:+-}$part"
     done
     printf '%s' "$joined"
+}
+
+# The options that name the model of a task after `suffix`, added to CMD. The TensorFlow tagger
+# has no --suffix: the model goes to a directory of that name, so that two tasks still do not
+# save the same model.
+add_suffix() {
+    local suffix=$1
+    [[ -n "$suffix" ]] || return 0
+    if [[ "$FRAMEWORK" == tensorflow ]]; then
+        CMD+=(--output "data/models/sequenceLabelling/$suffix")
+    else
+        CMD+=(--suffix "$suffix")
+    fi
 }
 
 # What a transformer adds to the suffix: its name without its owner (ModernBERT-base for
@@ -429,6 +472,8 @@ if [[ "$TASK_MODE" != true ]]; then
             [[ -z "${!env_setting}" ]] || refuse_setting "$setting" 'use TASKS="model[:architecture] ..."'
         done
         refuse_setting ITERATION_DIR "use OUTPUT_DIR"
+        [[ "$FRAMEWORK" != tensorflow ]] ||
+            refuse_setting SUFFIX "the TensorFlow models have no suffix, use another OUTPUT_DIR"
         if [[ "$INCREMENTAL" == true ]]; then
             echo "The grobid profile trains from scratch: to start from saved models, use EXTRA_ARGS=\"--incremental --input-model <directory>\"" >&2
             exit 2
@@ -445,6 +490,17 @@ done
 if ((ITERATIONS > 1)) && [[ "$PROFILE" != train && "$PROFILE" != bert && "$PROFILE" != grobid ]]; then
     echo "ITERATIONS > 1 chains plain trainings: only the train, bert and grobid profiles, not '$PROFILE'" >&2
     exit 2
+fi
+if [[ "$FRAMEWORK" == tensorflow && "$TASK_MODE" != true ]]; then
+    if ((ITERATIONS > 1)) && [[ "$PROFILE" == bert || -n "$SUFFIX" ]]; then
+        # two suffixes would copy their models to the same iter<N>/<model>
+        echo "With TensorFlow, ITERATIONS > 1 is for models without a suffix: not for the bert profile, nor with SUFFIX" >&2
+        exit 2
+    fi
+    if [[ "$PROFILE" == sweep && -n "${SWEEP_VALUES[--output]+set}" ]]; then
+        echo "With TensorFlow, a sweep sets --output itself, to keep its models apart: use SUFFIX to name them" >&2
+        exit 2
+    fi
 fi
 # whether a task goes through run_iterations, which keeps a copy of the model of every
 # iteration: the grobid profile does so for a single training too
@@ -521,6 +577,11 @@ build_task_command() {
     [[ "$INCREMENTAL" != true ]] || extra_args+=(--incremental)
 
     embedding_option "$EMBEDDING"
+    # without --embedding, the TensorFlow license classifier takes glove-840B: say so
+    if [[ "$PROFILE" == license && "$FRAMEWORK" == tensorflow && "$EMBEDDING" == none ]]; then
+        echo "The TensorFlow license classifier always uses word embeddings: give one, e.g. glove-840B" >&2
+        exit 2
+    fi
     if [[ "$PROFILE" == license ]]; then
         [[ -z "$BATCH_SIZE" ]] || extra_args+=(--batch-size "$BATCH_SIZE")
         [[ -z "$MAX_SEQUENCE_LENGTH" ]] || extra_args+=(--maxlen "$MAX_SEQUENCE_LENGTH")
@@ -571,13 +632,17 @@ build_task_command() {
         CMD+=(--architecture "$item" "${EMBEDDING_OPTION[@]}")
         TASK_ARCHITECTURE=$item
     fi
-    [[ -z "$suffix" ]] || CMD+=(--suffix "$suffix")
+    add_suffix "$suffix"
     CMD+=("${extra_args[@]}" "${more_args[@]}")
     TASK_MODEL=$model
     TASK_SUFFIX=$suffix
     # the name build_model_name in delft/utilities/model_names.py gives, without --output
     MODEL_DIR_NAME="grobid-${model}-${TASK_ARCHITECTURE}${suffix:+-$suffix}"
     SAVED_MODEL="data/models/sequenceLabelling/$MODEL_DIR_NAME"
+    if [[ "$FRAMEWORK" == tensorflow && -n "$suffix" ]]; then
+        MODEL_DIR_NAME="${model}-${TASK_ARCHITECTURE}"
+        SAVED_MODEL="data/models/sequenceLabelling/$suffix/$MODEL_DIR_NAME"
+    fi
     if [[ "$PROFILE" == grobid ]]; then
         MODEL_DIR_NAME=${MODEL_DIR_NAME#grobid-}
         SAVED_MODEL="$ITERATION_DIR/$MODEL_DIR_NAME"
@@ -618,10 +683,21 @@ find_test_file() {
     done
 }
 
+# Evaluates a model of any directory, for the TensorFlow tagger whose eval action loads the
+# models of data/models/sequenceLabelling only: directory, model name, test file.
+EVAL_CODE='import sys; from delft.sequenceLabelling import Sequence; '
+EVAL_CODE+='from delft.sequenceLabelling.reader import load_data_and_labels_crf_file; '
+EVAL_CODE+='x, y, f = load_data_and_labels_crf_file(sys.argv[3]); print(len(x), "evaluation sequences"); '
+EVAL_CODE+='model = Sequence(sys.argv[2]); model.load(sys.argv[1]); model.eval(x, y, features=f)'
+
 # The evaluation of the copy of iteration `iter` of the task on TEST_FILE, in the global
 # EVAL_CMD array.
 build_eval_command() {
     local iter=$1
+    if [[ "$FRAMEWORK" == tensorflow ]]; then
+        EVAL_CMD=("$PYTHON_BIN" -c "$EVAL_CODE" "$ITERATION_DIR/iter$iter" "$MODEL_DIR_NAME" "$TEST_FILE")
+        return
+    fi
     EVAL_CMD=("$PYTHON_BIN" -m delft.applications.grobidTagger "$TASK_MODEL" eval
               --architecture "$TASK_ARCHITECTURE")
     [[ -z "$TASK_SUFFIX" ]] || EVAL_CMD+=(--suffix "$TASK_SUFFIX")
@@ -704,7 +780,7 @@ build_sweep_command() {
     done
     local suffix
     suffix=$(join_suffix "${suffix_parts[@]}")
-    [[ -z "$suffix" ]] || CMD+=(--suffix "$suffix")
+    add_suffix "$suffix"
     if [[ "$WANDB" != false && -z "${SWEEP_VALUES[--wandb]+set}" ]]; then
         CMD+=(--wandb)
     fi
@@ -768,12 +844,33 @@ print_settings() {
     [[ "$INCREMENTAL" != true && "$PROFILE" != grobid ]] || return 0
     for ((i = 0; i < TOTAL_TASKS; i++)); do
         build_task_command "$i"
-        if [[ -n "$(git -C "$CONTAINER_WORKDIR" ls-files -- "data/models/sequenceLabelling/$MODEL_DIR_NAME" 2>/dev/null)" ]]; then
+        if [[ -n "$(git -C "$CONTAINER_WORKDIR" ls-files -- "$SAVED_MODEL" 2>/dev/null)" ]]; then
             echo "Warning: task $i replaces $MODEL_DIR_NAME, a model committed in git: another SUFFIX keeps it" >&2
         fi
     done
 }
 [[ "$PROFILE" == sweep ]] || print_settings
+
+# An option the application does not have would stop every task at its start, once it has
+# waited for a GPU: look for them in its source.
+check_options() {
+    local module=grobidTagger source checked=" " i option
+    [[ "$PROFILE" != license ]] || module=licenseClassifier
+    source="$CONTAINER_WORKDIR/delft/applications/$module.py"
+    [[ -f "$source" ]] || return 0
+    for ((i = 0; i < TOTAL_TASKS; i++)); do
+        build_task_command "$i"
+        for option in "${CMD[@]}"; do
+            option=${option%%=*}
+            [[ "$option" == --* && "$checked" != *" $option "* ]] || continue
+            checked+="$option "
+            grep -qF "\"$option\"" "$source" && continue
+            echo "The $module of this checkout ($FRAMEWORK) has no option $option" >&2
+            exit 2
+        done
+    done
+}
+check_options
 
 if [[ "$DRY_RUN" == true ]]; then
     echo "Profile '$PROFILE'${MODEL:+ on $MODEL}: $TOTAL_TASKS tasks (array spec: $ARRAY_SPEC)"
@@ -812,6 +909,8 @@ if [[ -n "$CONTAINER_IMAGE" ]]; then
     SBATCH_OPTS+=(--container-image="$CONTAINER_IMAGE"
                   --container-workdir="$CONTAINER_WORKDIR"
                   --container-mounts="$CONTAINER_MOUNTS")
+else
+    SBATCH_OPTS+=(--chdir="$CONTAINER_WORKDIR")
 fi
 # shellcheck disable=SC2206  # SBATCH_EXTRA is a string of options to split on spaces
 SBATCH_OPTS+=(--export=ALL

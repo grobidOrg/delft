@@ -112,7 +112,8 @@ Before submitting, and with `DRY_RUN=true`, the script prints the settings and t
 of every model: check there that the run uses the data you expect. It stops when a model named
 in `MODELS`, or any model with `TRAIN_DIR`, has no training file, and when an option of the
 tagger is given as a variable it does not read (`MAX_EPOCH`, `PATIENCE`...), which would
-otherwise be ignored. It warns when a training from scratch replaces a model committed in git.
+otherwise be ignored. It also stops when the application of the checkout does not have an option
+given in `EXTRA_ARGS` or in a sweep. It warns when a training from scratch replaces a model committed in git.
 
 ### Retraining the models of GROBID
 
@@ -136,6 +137,8 @@ defaults are not those of the other profiles:
 - `TASKS` selects rows of the table, as `<model>` for all its architectures or
   `<model>:<architecture>`, in place of `MODELS` and `ARCHITECTURES`. The tasks keep the order of
   the table. For another model or architecture, add a row.
+- A model name is matched exactly: `header` does not select `header-article-light`. An
+  architecture alone selects nothing: write `<model>:<architecture>` for each model.
 - `BATCH_SIZE` and `MAX_SEQUENCE_LENGTH` replace the values of the table for every selected task.
 - `OUTPUT_DIR` is where the models are saved (default: `data/models/grobid-retrain-<timestamp>`),
   under the names of `grobid-home/models`. The model of iteration N is in
@@ -144,6 +147,25 @@ defaults are not those of the other profiles:
   new one to train on other data: finished iterations are not run again.
 - `WANDB=true` logs the trainings to Weights & Biases. `TRAIN_DIR`, `TEST_DIR`, `SUFFIX` and
   `EXTRA_ARGS` work as for the other profiles.
+
+```sh
+# one training from scratch, with more epochs and more patience
+ITERATIONS=1 TASKS=citation EXTRA_ARGS="--max-epoch 80 --patience 10" \
+    ./scripts/train_distributed_array.sh grobid
+
+# run tasks 3 and 5 again: the same TASKS and OUTPUT_DIR as the first time, since the indexes
+# are those of the selected tasks
+ARRAY_SPEC=3,5 TASKS="header header-article-light header-article-light-ref" \
+    OUTPUT_DIR=data/models/grobid-retrain-headers ./scripts/train_distributed_array.sh grobid
+
+# then, for GROBID
+cp -r data/models/grobid-retrain-headers/iter2/header-BidLSTM_CRF_FEATURES \
+    /path/to/grobid/grobid-home/models/
+```
+
+The script is the same on `dev` (PyTorch) and on `master` (TensorFlow), so the same command
+submits the same trainings from either checkout. **The training files of the two branches can
+differ**, though: to compare the two, give both the same directory with `TRAIN_DIR`.
 
 ### Chained incremental trainings
 

@@ -1,20 +1,34 @@
-"""The commands scripts/train_distributed_array.sh gives its array tasks, from its dry runs and a fake sbatch."""
+"""The commands scripts/train_distributed_array.sh gives its array tasks, from its dry runs and a fake sbatch.
+
+The script is the same on dev (PyTorch) and on master (TensorFlow) apart from its line FRAMEWORK=, and so is this file:
+both versions are tested on both branches."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parents[2] / "scripts" / "train_distributed_array.sh"
+CHECKOUT = Path(__file__).parents[2]
+SCRIPT = CHECKOUT / "scripts" / "train_distributed_array.sh"
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
 
+@pytest.fixture(params=["pytorch", "tensorflow"])
+def framework(request):
+    return request.param
+
+
 @pytest.fixture
-def submit(tmp_path):
+def submit(tmp_path, framework):
     """Run the script with only the settings given, on a directory of empty training files."""
+    text, replaced = re.subn(r"^FRAMEWORK=\w+", f"FRAMEWORK={framework}", SCRIPT.read_text(), flags=re.MULTILINE)
+    assert replaced == 1
+    script = tmp_path / SCRIPT.name
+    script.write_text(text)
     train_dir = tmp_path / "train"
     train_dir.mkdir()
     for model in ("header", "citation", "date"):
@@ -22,8 +36,9 @@ def submit(tmp_path):
 
     def run(*args, **settings):
         env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "DRY_RUN": "true", "TRAIN_DIR": str(train_dir)}
+        env["CONTAINER_WORKDIR"] = str(CHECKOUT)
         env.update(settings)
-        return subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True)
 
     return run
 
@@ -111,3 +126,55 @@ def test_a_submitted_task_runs_the_commands_of_the_dry_run(submit, tmp_path):
     ran = [line.split("grobidTagger ")[1] for line in result.stderr.splitlines() if "grobidTagger " in line]
     assert ran == expected
     assert (out / "iter1" / "header-BidLSTM_CRF_FEATURES").is_dir()
+
+
+def test_an_option_the_application_does_not_have_is_refused(submit):
+    result = submit("train", MODELS="date", EXTRA_ARGS="--patience 3 --no-such-option 1")
+
+    assert result.returncode == 2
+    assert "has no option --no-such-option" in result.stderr
+
+
+def test_the_models_of_a_sweep_are_kept_apart(submit, framework):
+    if framework == "pytorch" and '"--suffix"' not in (CHECKOUT / "delft/applications/grobidTagger.py").read_text():
+        pytest.skip("the tagger of this checkout has no --suffix")
+
+    lines = commands(submit("sweep", "date", "--architecture", "BidLSTM_CRF", "--batch-size", "8,16", TRAIN_DIR=""))
+
+    option = "--suffix " if framework == "pytorch" else "--output data/models/sequenceLabelling/"
+    assert [line.split(option)[1] for line in lines] == ["batchsize8 --wandb", "batchsize16 --wandb"]
+
+
+@pytest.mark.parametrize("framework", ["tensorflow"], indirect=True)
+@pytest.mark.parametrize(
+    "args, settings, message",
+    [
+        (["grobid"], {"TASKS": "header", "SUFFIX": "v2"}, "use another OUTPUT_DIR"),
+        (["train"], {"MODELS": "date", "SUFFIX": "v2", "ITERATIONS": "2"}, "models without a suffix"),
+        (["bert"], {"MODELS": "date", "ITERATIONS": "2"}, "models without a suffix"),
+        (["license"], {"TRAIN_DIR": ""}, "always uses word embeddings"),
+    ],
+)
+def test_what_tensorflow_cannot_do_is_refused(submit, args, settings, message):
+    result = submit(*args, **settings)
+
+    assert result.returncode == 2
+    assert message in result.stderr
+
+
+def test_every_iteration_is_evaluated_from_its_copy(submit, tmp_path, framework):
+    (tmp_path / "header.test").touch()
+
+    result = submit(
+        "grobid", TASKS="header:BidLSTM_CRF_FEATURES", TEST_DIR=str(tmp_path), OUTPUT_DIR="/out", ITERATIONS="2"
+    )
+
+    test_file = tmp_path / "header.test"
+    if framework == "pytorch":
+        evaluation = "header eval --architecture BidLSTM_CRF_FEATURES --input {} --input-model /out/iter{}"
+        expected = [evaluation.format(test_file, i) for i in range(2)]
+    else:
+        expected = [f"/out/iter{i} header-BidLSTM_CRF_FEATURES {test_file}" for i in range(2)]
+    lines = [line for line in result.stdout.splitlines() if re.match(r" *0\.[01] ", line)]
+    assert len(lines) == 4
+    assert [line.endswith(end) for line, end in zip(lines[1::2], expected)] == [True, True], lines
