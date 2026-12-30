@@ -32,6 +32,7 @@ The submitter assumes an [enroot](https://github.com/NVIDIA/enroot)/Pyxis contai
 
 ```sh
 ./scripts/train_distributed_array.sh {train|train-eval|nfold|bert|bert-eval|license} [EMBEDDING]
+./scripts/train_distributed_array.sh grobid [EMBEDDING]
 ./scripts/train_distributed_array.sh sweep MODEL [--flag value[,value...] ...]
 ```
 
@@ -99,7 +100,7 @@ A profile is adjusted from the environment:
 | `ARCHITECTURES` | Space-separated architectures in place of the four BidLSTM ones (`train`, `train-eval`, `nfold`) or of `gru` (`license`). |
 | `TRANSFORMERS` | Space-separated transformers in place of the five default ones (`bert`, `bert-eval`). |
 | `INCREMENTAL=true` | Add `--incremental` to every task, to continue training the models already saved. |
-| `ITERATIONS` | `train` and `bert` only: chain that many trainings in every task, see below (default: 1). |
+| `ITERATIONS` | `train`, `bert` and `grobid` only: chain that many trainings in every task, see below (default: 1, and 3 for `grobid`). |
 | `BATCH_SIZE` | Batch size of every task (`--batch-size`), in place of the one `grobidTagger` picks for each model. |
 | `MAX_SEQUENCE_LENGTH` | Maximum sequence length of every task (`--max-sequence-length`, `--maxlen` for `license`), in place of the one `grobidTagger` picks for each model and of the 3000 of `header` and `citation` in the `train` profile. |
 | `TRAIN_DIR` | Directory of the `<model>.train` (or `.train.gz`) files to train on, passed with `--input`, in place of the latest `data/sequenceLabelling/grobid/<model>/<model>-YYMMDD.train`. Not for `license`. |
@@ -113,6 +114,37 @@ in `MODELS`, or any model with `TRAIN_DIR`, has no training file, and when an op
 tagger is given as a variable it does not read (`MAX_EPOCH`, `PATIENCE`...), which would
 otherwise be ignored. It warns when a training from scratch replaces a model committed in git.
 
+### Retraining the models of GROBID
+
+```sh
+# every model, or a selection of models and architectures
+./scripts/train_distributed_array.sh grobid
+TASKS="header citation:BidLSTM_CRF_FEATURES" ./scripts/train_distributed_array.sh grobid
+```
+
+The `grobid` profile trains the models that GROBID ships, each with its own architecture, batch
+size and maximum sequence length, from the table `GROBID_TASKS` at the top of the script. Its
+defaults are not those of the other profiles:
+
+| | `grobid` | other profiles |
+|---|---|---|
+| Embeddings | `glove-840B` | `none` |
+| Trainings per task (`ITERATIONS`) | 3, see [below](#chained-incremental-trainings) | 1 |
+| Time limit of a task (`TIME_LIMIT`) | 3 days | 1 day |
+| Tasks at once (`MAX_PARALLEL_JOBS`) | 14 | 4 |
+
+- `TASKS` selects rows of the table, as `<model>` for all its architectures or
+  `<model>:<architecture>`, in place of `MODELS` and `ARCHITECTURES`. The tasks keep the order of
+  the table. For another model or architecture, add a row.
+- `BATCH_SIZE` and `MAX_SEQUENCE_LENGTH` replace the values of the table for every selected task.
+- `OUTPUT_DIR` is where the models are saved (default: `data/models/grobid-retrain-<timestamp>`),
+  under the names of `grobid-home/models`. The model of iteration N is in
+  `OUTPUT_DIR/iter<N>/<model>-<architecture>`, ready to be copied to GROBID; the one directly in
+  `OUTPUT_DIR` is the working copy. Give the `OUTPUT_DIR` of an earlier run to resume it, and a
+  new one to train on other data: finished iterations are not run again.
+- `WANDB=true` logs the trainings to Weights & Biases. `TRAIN_DIR`, `TEST_DIR`, `SUFFIX` and
+  `EXTRA_ARGS` work as for the other profiles.
+
 ### Chained incremental trainings
 
 ```sh
@@ -120,7 +152,7 @@ ITERATIONS=3 TEST_DIR=/netscratch/lfoppiano/delft/data/grobid-test MODELS="heade
     TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh train glove-840B
 ```
 
-With `ITERATIONS=N` (profiles `train` and `bert`), every task trains its model N times in a
+With `ITERATIONS=N` (profiles `train`, `bert` and `grobid`), every task trains its model N times in a
 row: the first training starts from scratch (or from the saved model with `INCREMENTAL=true`),
 every next one adds `--incremental` and continues from the copy of the previous one, with
 `--input-model ITERATION_DIR/iter<N-1>`. After each training, the model is copied from
