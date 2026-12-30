@@ -10,5 +10,6 @@ The current release line is **0.4.x**, tested with Python 3.10/3.11 and TensorFl
 - [Embeddings](embeddings.md) — how DeLFT manages static word embeddings via LMDB.
 - [NER](ner.md), [GROBID models](grobid.md), [Snippet classification](classifiers.md) — ready-to-use applications and reproducibility tables.
 - [Sequence Labeling](sequence_labeling.md) and [Text Classification](text_classification.md) — supported architectures and how to add your own.
+- [Training on a cluster (SLURM)](distributed_training.md) — retraining the GROBID models and other sets of trainings.
 
 The full navigation is available in the sidebar on the left.

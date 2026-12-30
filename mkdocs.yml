@@ -21,6 +21,7 @@ nav:
     - 'NER': 'ner.md'
     - 'GROBID models': 'grobid.md'
     - 'Snippet classification': 'classifiers.md'
+  - 'Training on a cluster (SLURM)': 'distributed_training.md'
   - 'Sequence Labeling': 'sequence_labeling.md'
   - 'Text Classification': 'text_classification.md'
   
