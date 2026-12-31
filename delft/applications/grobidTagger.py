@@ -244,6 +244,7 @@ def train(
     batch_size=-1,
     max_epoch=-1,
     incremental=False,
+    resume=False,
     input_model_path=None,
     patience=-1,
     learning_rate=None,
@@ -348,6 +349,7 @@ def train(
         f_valid,
         incremental=incremental,
         multi_gpu=multi_gpu,
+        resume=resume,
     )
 
     runtime = round(time.time() - start_time, 3)
@@ -375,6 +377,7 @@ def train_eval(
     batch_size=-1,
     max_epoch=-1,
     incremental=False,
+    resume=False,
     input_model_path=None,
     patience=-1,
     learning_rate=None,
@@ -485,6 +488,7 @@ def train_eval(
             f_valid=f_valid,
             incremental=incremental,
             multi_gpu=multi_gpu,
+            resume=resume,
         )
     else:
         model.train_nfold(
@@ -712,6 +716,15 @@ if __name__ == "__main__":
         + "evaluation (train_eval action) or just for evaluation (eval action).",
     )
     parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Keep the state of the training at the end of every epoch, and go on from the state a previous run "
+        "with the same arguments left, when there is one: for a training that may be interrupted, as a job that "
+        "runs out of time or is preempted. Run it again as it was, --seed included, which the split of the data "
+        "depends on. The state is kept in the checkpoint directory and removed once the model is saved. "
+        "Not for n-fold training.",
+    )
+    parser.add_argument(
         "--incremental",
         action="store_true",
         help="training is incremental, starting from existing model if present",
@@ -870,6 +883,17 @@ if __name__ == "__main__":
     num_workers = args.num_workers
     suffix = validate_suffix(args.suffix)
 
+    if args.resume:
+        if action not in (Tasks.TRAIN, Tasks.TRAIN_EVAL):
+            parser.error(f"--resume applies to a training, not to {action}")
+        if args.seed is None:
+            parser.error(
+                "--resume needs --seed: the data is split at random, and a training resumed on another split "
+                "would go on with the weights of the one and the validation set of the other"
+            )
+        if action == Tasks.TRAIN_EVAL and args.fold_count > 1:
+            parser.error("--resume is not supported for n-fold training (--fold-count above 1)")
+
     if architecture is None:
         raise ValueError("A model architecture has to be specified: " + str(architectures))
     if architecture not in architectures:
@@ -898,6 +922,7 @@ if __name__ == "__main__":
             max_sequence_length=max_sequence_length,
             batch_size=batch_size,
             incremental=incremental,
+            resume=args.resume,
             input_model_path=input_model_path,
             patience=patience,
             learning_rate=learning_rate,
@@ -953,6 +978,7 @@ if __name__ == "__main__":
             max_sequence_length=max_sequence_length,
             batch_size=batch_size,
             incremental=incremental,
+            resume=args.resume,
             input_model_path=input_model_path,
             patience=patience,
             learning_rate=learning_rate,
