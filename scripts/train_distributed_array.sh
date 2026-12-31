@@ -98,6 +98,12 @@
 
 set -euo pipefail
 
+# associative arrays, and empty arrays with set -u; macOS comes with bash 3.2
+if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404)); then
+    echo "$0 needs bash 4.4 or later, this is $BASH_VERSION" >&2
+    exit 2
+fi
+
 FRAMEWORK=pytorch # pytorch on dev, tensorflow on master: the only line that differs
 
 case "$FRAMEWORK" in

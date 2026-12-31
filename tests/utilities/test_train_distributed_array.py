@@ -14,7 +14,16 @@ import pytest
 CHECKOUT = Path(__file__).parents[2]
 SCRIPT = CHECKOUT / "scripts" / "train_distributed_array.sh"
 
-pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+
+def bash_runs_the_script():
+    """The script needs bash 4.4, macOS comes with bash 3.2."""
+    if shutil.which("bash") is None:
+        return False
+    check = "((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))"
+    return subprocess.run(["bash", "-c", check]).returncode == 0
+
+
+pytestmark = pytest.mark.skipif(not bash_runs_the_script(), reason="needs bash 4.4 or later")
 
 
 @pytest.fixture(params=["pytorch", "tensorflow"])
