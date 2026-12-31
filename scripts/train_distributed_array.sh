@@ -57,6 +57,8 @@
 #                      absolute (default: data/models/iterations/<profile>_<timestamp>).
 #                      Give the directory of an earlier run to resume it: every task goes on
 #                      after the last iteration it finished there
+#   INPUT              the file to train on, whatever its name, when a single model is selected;
+#                      relative to CONTAINER_WORKDIR unless absolute (not for license)
 #   TRAIN_DIR          directory of the <model>.train (or .train.gz) files to train on, in
 #                      place of the latest data/sequenceLabelling/grobid/<model>/ file;
 #                      relative to CONTAINER_WORKDIR unless absolute (not for license)
@@ -156,6 +158,7 @@ OUTPUT_DIR=${OUTPUT_DIR:-}
 TASKS=${TASKS:-}
 TEST_DIR=${TEST_DIR:-}
 TRAIN_DIR=${TRAIN_DIR:-}
+INPUT=${INPUT:-}
 EXTRA_ARGS=${EXTRA_ARGS:-}
 FOLD_COUNT=${FOLD_COUNT:-10}
 BATCH_SIZE=${BATCH_SIZE:-}
@@ -200,6 +203,7 @@ if [[ "${1:-}" == __task ]]; then
             --iteration-dir) ITERATION_DIR=$2 ;;
             --test-dir) TEST_DIR=$2 ;;
             --train-dir) TRAIN_DIR=$2 ;;
+            --input) INPUT=$2 ;;
             --extra-args) EXTRA_ARGS=$2 ;;
             --fold-count) FOLD_COUNT=$2 ;;
             --batch-size) BATCH_SIZE=$2 ;;
@@ -438,12 +442,21 @@ for setting in BATCH_SIZE MAX_SEQUENCE_LENGTH; do
         exit 2
     fi
 done
-if [[ "$PROFILE" == sweep && -n "$BATCH_SIZE$MAX_SEQUENCE_LENGTH$TRAIN_DIR$EXTRA_ARGS" ]]; then
-    echo "BATCH_SIZE, MAX_SEQUENCE_LENGTH, TRAIN_DIR and EXTRA_ARGS are for the standard profiles: give a sweep the flags of the tagger (--batch-size, --max-sequence-length, --input...)" >&2
+if [[ "$PROFILE" == sweep && -n "$BATCH_SIZE$MAX_SEQUENCE_LENGTH$INPUT$TRAIN_DIR$EXTRA_ARGS" ]]; then
+    echo "BATCH_SIZE, MAX_SEQUENCE_LENGTH, INPUT, TRAIN_DIR and EXTRA_ARGS are for the standard profiles: give a sweep the flags of the tagger (--batch-size, --max-sequence-length, --input...)" >&2
     exit 2
 fi
-if [[ "$PROFILE" == license && -n "$TRAIN_DIR" ]]; then
-    echo "TRAIN_DIR is for the GROBID models, not for the license profile" >&2
+if [[ "$PROFILE" == license && -n "$INPUT$TRAIN_DIR" ]]; then
+    echo "INPUT and TRAIN_DIR are for the GROBID models, not for the license profile" >&2
+    exit 2
+fi
+if [[ -n "$INPUT" && -n "$TRAIN_DIR" ]]; then
+    echo "INPUT and TRAIN_DIR both give the training file: use one of them" >&2
+    exit 2
+fi
+# given there, the file would be neither checked nor shown with the training data
+if [[ " $EXTRA_ARGS " =~ [[:space:]]--input[[:space:]=] ]]; then
+    echo "--input is not for EXTRA_ARGS: use INPUT=<file>" >&2
     exit 2
 fi
 # An option of the tagger given as a variable this script does not read would be ignored
@@ -490,7 +503,7 @@ if [[ "$TASK_MODE" != true ]]; then
     fi
 fi
 # the tasks run in CONTAINER_WORKDIR: what is relative is relative to it, here too
-for setting in TRAIN_DIR TEST_DIR; do
+for setting in INPUT TRAIN_DIR TEST_DIR; do
     [[ -z "${!setting}" || "${!setting}" == /* ]] || printf -v "$setting" '%s' "$CONTAINER_WORKDIR/${!setting}"
 done
 if ((ITERATIONS > 1)) && [[ "$PROFILE" != train && "$PROFILE" != bert && "$PROFILE" != grobid ]]; then
@@ -527,13 +540,22 @@ elif [[ "$PROFILE" == grobid ]]; then
 else
     TOTAL_TASKS=$((${#MODELS[@]} * ${#ITEMS[@]}))
 fi
+if [[ -n "$INPUT" ]] && ((${#MODELS[@]} != 1)); then
+    [[ "$PROFILE" == grobid ]] && hint=TASKS || hint=MODELS
+    echo "INPUT is the training file of one model, and ${#MODELS[@]} are selected: select one with $hint, or use TRAIN_DIR" >&2
+    exit 2
+fi
 
 # The file `model` is trained on, in the global TRAIN_FILE, empty when there is none:
-# TRAIN_DIR/<model>.train(.gz), else the one find_latest_train_file of grobidTagger picks,
+# INPUT, or TRAIN_DIR/<model>.train(.gz), else the one find_latest_train_file of grobidTagger picks,
 # the latest <model>-YYMMDD.train(.gz), the plain file for the same date.
 find_train_file() {
     local model=$1 candidate name date latest=""
     TRAIN_FILE=""
+    if [[ -n "$INPUT" ]]; then
+        [[ ! -f "$INPUT" ]] || TRAIN_FILE=$INPUT
+        return
+    fi
     if [[ -n "$TRAIN_DIR" ]]; then
         for candidate in "$TRAIN_DIR/$model.train" "$TRAIN_DIR/$model.train.gz"; do
             if [[ -f "$candidate" ]]; then
@@ -617,10 +639,10 @@ build_task_command() {
     fi
     [[ -z "$max_length" ]] || extra_args+=(--max-sequence-length "$max_length")
     [[ -z "$batch_size" ]] || extra_args+=(--batch-size "$batch_size")
-    if [[ -n "$TRAIN_DIR" ]]; then
+    if [[ -n "$INPUT$TRAIN_DIR" ]]; then
         find_train_file "$model"
         if [[ -z "$TRAIN_FILE" ]]; then
-            echo "No $TRAIN_DIR/$model.train(.gz) to train $model on" >&2
+            echo "No ${INPUT:-$TRAIN_DIR/$model.train(.gz)} to train $model on" >&2
             exit 2
         fi
         extra_args+=(--input "$TRAIN_FILE")
@@ -834,9 +856,9 @@ print_settings() {
         [[ -n "$TRAIN_FILE" ]] || missing+=("$model")
     done
     if ((${#missing[@]} > 0)); then
-        echo "No training file for: ${missing[*]} (looked in ${TRAIN_DIR:-$CONTAINER_WORKDIR/data/sequenceLabelling/grobid/<model>})" >&2
+        echo "No training file for: ${missing[*]} (looked in ${INPUT:-${TRAIN_DIR:-$CONTAINER_WORKDIR/data/sequenceLabelling/grobid/<model>}})" >&2
         # a default list of models can hold some without data: only their own tasks fail
-        [[ -z "$ENV_MODELS$TASKS$TRAIN_DIR" ]] || exit 2
+        [[ -z "$ENV_MODELS$TASKS$INPUT$TRAIN_DIR" ]] || exit 2
     fi
 
     if [[ "$CHAINED" == true && -n "$TEST_DIR" ]]; then
@@ -949,7 +971,7 @@ else
     TASK_ARGS+=(--embedding "$EMBEDDING" --incremental "$INCREMENTAL" --fold-count "$FOLD_COUNT"
                 --iterations "$ITERATIONS" --iteration-dir "$ITERATION_DIR" --test-dir "$TEST_DIR"
                 --batch-size "$BATCH_SIZE" --max-sequence-length "$MAX_SEQUENCE_LENGTH"
-                --train-dir "$TRAIN_DIR" --extra-args "$EXTRA_ARGS")
+                --train-dir "$TRAIN_DIR" --input "$INPUT" --extra-args "$EXTRA_ARGS")
 fi
 
 job_id=$(sbatch --parsable "${SBATCH_OPTS[@]}" "$(readlink -f "$0")" __task "${TASK_ARGS[@]}" | cut -d';' -f1)

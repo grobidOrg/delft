@@ -41,6 +41,7 @@ trains its model 3 times in a row with `glove-840B`: once from scratch, then twi
 | `BATCH_SIZE`, `MAX_SEQUENCE_LENGTH` | from the table | the ones of **every** selected task |
 | `ITERATIONS` | `3` | trainings per task, the first one included |
 | `OUTPUT_DIR` | `data/models/grobid-retrain-<timestamp>` | where the models are saved |
+| `INPUT` | | the file to train on, whatever its name, when `TASKS` selects a single model |
 | `TRAIN_DIR` | the latest `data/sequenceLabelling/grobid/<model>/<model>-YYMMDD.train` | directory of `<model>.train` files |
 | `TEST_DIR` | | directory of `<model>.test` files, to evaluate every iteration |
 | `EXTRA_ARGS` | | more options of `grobidTagger`, split on spaces: `"--max-epoch 80 --patience 10"` |
@@ -72,6 +73,12 @@ ARRAY_SPEC=3,5 TASKS="header header-article-light header-article-light-ref" \
 
 Use a new `OUTPUT_DIR` to train on other data or with other settings, as finished iterations are
 not run again.
+
+```sh
+# one model on a file of any name, saved apart
+INPUT=/path/to/reference-segmenter-new.train TASKS=reference-segmenter \
+    OUTPUT_DIR=data/models/reference-segmenter-new ./scripts/train_distributed_array.sh grobid
+```
 
 ## The other profiles
 
