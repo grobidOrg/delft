@@ -12,7 +12,7 @@ from sklearn.model_selection import train_test_split
 from delft.sequenceLabelling import Sequence
 from delft.sequenceLabelling.reader import load_data_and_labels_crf_file
 from delft.utilities.model_names import GROBID_PREFIX, build_model_name, validate_suffix
-from delft.utilities.Utilities import longest_row, parse_number_ranges, set_random_seed, t_or_f
+from delft.utilities.Utilities import dropout_rate, longest_row, parse_number_ranges, set_random_seed, t_or_f
 
 MODEL_LIST = [
     "affiliation-address",
@@ -242,6 +242,10 @@ def train(
     features_vocabulary_size=None,
     features_embedding_size=None,
     use_chain_crf=None,
+    dropout=0.5,
+    recurrent_dropout=0.5,
+    char_input_dropout=0.0,
+    char_lstm_dropout=0.0,
     max_sequence_length=-1,
     batch_size=-1,
     max_epoch=-1,
@@ -308,7 +312,6 @@ def train(
 
     model = Sequence(
         model_name,
-        recurrent_dropout=0.50,
         embeddings_name=embeddings_name,
         architecture=architecture,
         transformer_name=transformer,
@@ -318,6 +321,10 @@ def train(
         features_vocabulary_size=features_vocabulary_size,
         features_embedding_size=features_embedding_size,
         use_chain_crf=use_chain_crf,
+        dropout=dropout,
+        recurrent_dropout=recurrent_dropout,
+        char_input_dropout=char_input_dropout,
+        char_lstm_dropout=char_lstm_dropout,
         max_epoch=max_epoch,
         multiprocessing=multiprocessing,
         early_stop=early_stop,
@@ -377,6 +384,10 @@ def train_eval(
     features_vocabulary_size=None,
     features_embedding_size=None,
     use_chain_crf=None,
+    dropout=0.5,
+    recurrent_dropout=0.5,
+    char_input_dropout=0.0,
+    char_lstm_dropout=0.0,
     max_sequence_length=-1,
     batch_size=-1,
     max_epoch=-1,
@@ -449,7 +460,6 @@ def train_eval(
         architecture=architecture,
         embeddings_name=embeddings_name,
         max_sequence_length=max_sequence_length,
-        recurrent_dropout=0.50,
         batch_size=batch_size,
         learning_rate=learning_rate,
         max_epoch=max_epoch,
@@ -461,6 +471,10 @@ def train_eval(
         features_vocabulary_size=features_vocabulary_size,
         features_embedding_size=features_embedding_size,
         use_chain_crf=use_chain_crf,
+        dropout=dropout,
+        recurrent_dropout=recurrent_dropout,
+        char_input_dropout=char_input_dropout,
+        char_lstm_dropout=char_lstm_dropout,
         transformer_name=transformer,
         report_to_wandb=report_to_wandb,
         wandb_project=wandb_project,
@@ -769,6 +783,32 @@ if __name__ == "__main__":
         + "and ignore it.",
     )
     parser.add_argument(
+        "--dropout",
+        type=dropout_rate,
+        default=0.5,
+        help="Dropout of the inputs and of the outputs of the word BiLSTM (default: 0.5). The BERT architectures "
+        + "without features ignore it. As the next three, it is for a training from scratch: with --incremental, "
+        + "a model keeps the rates it was saved with.",
+    )
+    parser.add_argument(
+        "--recurrent-dropout",
+        type=dropout_rate,
+        default=0.5,
+        help="Dropout of the recurrent state of the word BiLSTM or BiGRU (default: 0.5).",
+    )
+    parser.add_argument(
+        "--char-input-dropout",
+        type=dropout_rate,
+        default=0.0,
+        help="Dropout of the character embeddings given to the character BiLSTM (default: 0).",
+    )
+    parser.add_argument(
+        "--char-lstm-dropout",
+        type=dropout_rate,
+        default=0.0,
+        help="Dropout of the recurrent state of the character BiLSTM (default: 0).",
+    )
+    parser.add_argument(
         "--window-stride",
         type=int,
         default=None,
@@ -922,6 +962,10 @@ if __name__ == "__main__":
             features_vocabulary_size=args.features_vocabulary_size,
             features_embedding_size=args.features_embedding_size,
             use_chain_crf=args.chain_crf,
+            dropout=args.dropout,
+            recurrent_dropout=args.recurrent_dropout,
+            char_input_dropout=args.char_input_dropout,
+            char_lstm_dropout=args.char_lstm_dropout,
             max_sequence_length=max_sequence_length,
             batch_size=batch_size,
             incremental=incremental,
@@ -979,6 +1023,10 @@ if __name__ == "__main__":
             features_vocabulary_size=args.features_vocabulary_size,
             features_embedding_size=args.features_embedding_size,
             use_chain_crf=args.chain_crf,
+            dropout=args.dropout,
+            recurrent_dropout=args.recurrent_dropout,
+            char_input_dropout=args.char_input_dropout,
+            char_lstm_dropout=args.char_lstm_dropout,
             max_sequence_length=max_sequence_length,
             batch_size=batch_size,
             incremental=incremental,

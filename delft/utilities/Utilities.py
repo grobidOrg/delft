@@ -644,6 +644,17 @@ def parse_number_ranges(arg):
     return numbers
 
 
+def dropout_rate(arg):
+    """A dropout rate given on the command line: a number from 0, for none, to below 1."""
+    try:
+        rate = float(arg)
+    except ValueError:
+        rate = -1.0
+    if not 0 <= rate < 1:
+        raise argparse.ArgumentTypeError(f"Expected a rate of at least 0 and below 1, got: {arg}")
+    return rate
+
+
 def t_or_f(arg):
     ua = str(arg).upper()
     if "TRUE".startswith(ua):

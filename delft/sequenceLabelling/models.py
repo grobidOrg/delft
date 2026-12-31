@@ -44,6 +44,8 @@ class CharacterEncoder(nn.Module):
             implementations did where their embedding set mask_zero=True. The
             LSTM then returns its state at the last real character rather than
             after running on through the padding.
+        input_dropout: Dropout of the character embeddings, on their way into the LSTM
+        recurrent_dropout: Dropout of the previous hidden state of the LSTM
     """
 
     def __init__(
@@ -52,10 +54,19 @@ class CharacterEncoder(nn.Module):
         char_embedding_size: int,
         hidden_size: int,
         mask_zero: bool = False,
+        input_dropout: float = 0.0,
+        recurrent_dropout: float = 0.0,
     ):
         super().__init__()
         self.char_embeddings = keras_embedding(char_vocab_size, char_embedding_size)
-        self.bilstm = nn.LSTM(char_embedding_size, hidden_size, batch_first=True, bidirectional=True)
+        self.bilstm = KerasDropoutLSTM(
+            char_embedding_size,
+            hidden_size,
+            batch_first=True,
+            bidirectional=True,
+            input_dropout=input_dropout,
+            recurrent_dropout=recurrent_dropout,
+        )
         self.output_size = hidden_size * 2
         self.mask_zero = mask_zero
 
@@ -320,6 +331,8 @@ class BidLSTM(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
             mask_zero=True,
         )
 
@@ -407,6 +420,8 @@ class BidLSTM_CRF(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
             mask_zero=True,
         )
 
@@ -499,6 +514,8 @@ class BidLSTM_ChainCRF(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
         )
 
         # Input size
@@ -747,6 +764,8 @@ class BidGRU_CRF(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
             mask_zero=True,
         )
 
@@ -843,6 +862,8 @@ class BidLSTM_CRF_FEATURES(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
             mask_zero=True,
         )
 
@@ -1070,6 +1091,8 @@ class CustomBidLSTM_CRF_FEATURES(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
             mask_zero=True,
         )
 
@@ -1162,6 +1185,8 @@ class BidLSTM_CRF_CASING(BaseSequenceLabeler):
             config.char_vocab_size,
             config.char_embedding_size,
             config.num_char_lstm_units,
+            input_dropout=config.char_input_dropout,
+            recurrent_dropout=config.char_lstm_dropout,
             mask_zero=True,
         )
 

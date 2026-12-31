@@ -379,6 +379,25 @@ python3 delft/applications/grobidTagger.py header train --architecture CustomBid
 
 Its CRF is the ChainCRF, or the `pytorch-crf` one with `--no-chain-crf`; the choice is saved with the model. The columns are chosen as for the other `*_FEATURES` architectures, and the continuous features follow the one-hot vector. From Python, the options are `Sequence(..., architecture="CustomBidLSTM_CRF_FEATURES", features_embedding_size=0, use_chain_crf=False)`. Its weights are not those of the models of sciencebeam-trainer-delft, which number the feature values in another order: those models do not load into it.
 
+### Dropout
+
+The dropout rates of a training from scratch can be changed, for every architecture with the layer concerned:
+
+| Option | Default | Drops |
+|---|---|---|
+| `--dropout` | 0.5 | the inputs and the outputs of the word BiLSTM |
+| `--recurrent-dropout` | 0.5 | its recurrent state |
+| `--char-input-dropout` | 0 | the character embeddings given to the character BiLSTM |
+| `--char-lstm-dropout` | 0 | its recurrent state |
+
+The rates are saved with the model, and an `--incremental` training keeps those of the model it starts from, whatever the options. For the rates of an example of sciencebeam-trainer-delft:
+
+```sh
+python3 delft/applications/grobidTagger.py header train --architecture CustomBidLSTM_CRF_FEATURES --features-embedding-size 0 --dropout 0.1 --recurrent-dropout 0.2 --char-input-dropout 0.3 --char-lstm-dropout 0.3
+```
+
+From Python, they are the arguments `dropout`, `recurrent_dropout` (0.25 by default there), `char_input_dropout` and `char_lstm_dropout` of `Sequence`.
+
 ## Calling DeLFT from GROBID
 
 GROBID embeds DeLFT in the JVM process through [JEP](https://github.com/ninia/jep): it instantiates a `Sequence`, loads the model once, then calls `tag()` for every sequence to be labelled.

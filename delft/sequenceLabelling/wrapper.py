@@ -114,6 +114,8 @@ class Sequence(object):
         features_vocabulary_size: int = None,
         features_embedding_size: int = None,
         use_chain_crf: bool = None,
+        char_input_dropout: float = 0.0,
+        char_lstm_dropout: float = 0.0,
         transformer_name: str = None,
         report_to_wandb=False,
         wandb_project: str = None,
@@ -208,6 +210,8 @@ class Sequence(object):
                 else features_embedding_size
             ),
             use_chain_crf=use_chain_crf,
+            char_input_dropout=char_input_dropout,
+            char_lstm_dropout=char_lstm_dropout,
             transformer_name=transformer_name,
             window_stride=window_stride,
             text_features_indices=text_features_indices,

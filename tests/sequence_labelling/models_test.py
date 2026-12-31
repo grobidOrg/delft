@@ -215,6 +215,36 @@ class TestRecurrentDropout:
             assert layer.input_dropout == 0
 
 
+class TestCharacterDropout:
+    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if "Bid" in name and "CNN" not in name])
+    def test_should_give_the_rates_of_the_configuration_to_the_character_encoder(self, architecture):
+        config = get_model_config(architecture)
+        config.char_input_dropout, config.char_lstm_dropout = 0.2, 0.3
+        config.features_indices = [0]
+        layer = MODEL_REGISTRY[architecture](config, NTAGS).char_encoder.bilstm
+        assert (layer.input_dropout, layer.recurrent_dropout) == (0.2, 0.3)
+
+    @pytest.mark.parametrize("mask_zero", [True, False])
+    @pytest.mark.parametrize("rates", [{"input_dropout": 0.5}, {"recurrent_dropout": 0.5}])
+    def test_should_only_drop_in_training(self, mask_zero, rates):
+        torch.manual_seed(1)
+        plain = CharacterEncoder(CHAR_VOCAB_SIZE, 4, 8, mask_zero=mask_zero)
+        dropping = CharacterEncoder(CHAR_VOCAB_SIZE, 4, 8, mask_zero=mask_zero, **rates)
+        dropping.load_state_dict(plain.state_dict())
+        # one token longer than the other, and a padded one
+        characters = torch.tensor([[[1, 2, 3], [2, 1, 0], [0, 0, 0]]])
+
+        assert torch.equal(plain.train()(characters), plain.eval()(characters))
+        assert torch.equal(dropping.eval()(characters), plain(characters))
+        encoded = dropping.train()(characters)
+        assert encoded.shape == (1, 3, 16)
+        assert not torch.allclose(encoded, plain(characters))
+        if mask_zero:
+            assert not encoded[0, 2].any()
+        encoded.sum().backward()
+        assert dropping.char_embeddings.weight.grad.abs().sum() > 0
+
+
 class TestGetTokenMask:
     def test_should_mark_a_token_with_at_least_one_character_as_real(self):
         mask = get_token_mask(torch.tensor([[[1, 0], [0, 2]]]))

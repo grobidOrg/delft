@@ -190,6 +190,8 @@ class TestWrapper:
             use_chain_crf=use_chain_crf,
             features_indices=[1, 2],
             continuous_features_indices=[3],
+            char_input_dropout=0.2,
+            char_lstm_dropout=0.1,
         )
         sequence.train(X, Y, f_train=FEATURES, x_valid=X, y_valid=Y, f_valid=FEATURES)
         assert isinstance(sequence.model.crf, crf_class)
@@ -203,6 +205,8 @@ class TestWrapper:
         loaded.load("models")
         assert isinstance(loaded.model.crf, crf_class)
         assert loaded.model_config.features_embedding_size == features_embedding_size
+        encoder = loaded.model.char_encoder.bilstm
+        assert (encoder.input_dropout, encoder.recurrent_dropout) == (0.2, 0.1)
         assert loaded.tag(texts, "raw", features=features) == tagged
         with torch.no_grad():
             for name, tensor in sequence.model.state_dict().items():

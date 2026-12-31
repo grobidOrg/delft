@@ -134,17 +134,8 @@ def test_the_dataset_tagger_evaluates_a_saved_model(fake_model, monkeypatch):
     assert model.calls == ["load", "eval"]
 
 
-@pytest.mark.parametrize(
-    "arguments, features_embedding_size, use_chain_crf",
-    [
-        ([], None, None),
-        (["--features-embedding-size", "0", "--no-chain-crf"], 0, False),
-        (["--chain-crf"], None, True),
-    ],
-)
-def test_the_grobid_tagger_gives_the_features_embedding_size_and_the_crf_to_the_model(
-    arguments, features_embedding_size, use_chain_crf, fake_model, monkeypatch, tmp_path
-):
+def grobid_model(arguments, fake_model, monkeypatch, tmp_path, action="train"):
+    """The model grobidTagger builds and trains with these arguments."""
     monkeypatch.chdir(tmp_path)
     x = np.array([["a", "b"]] * 20, dtype=object)
     y = np.array([["O", "B-x"]] * 20, dtype=object)
@@ -156,12 +147,52 @@ def test_the_grobid_tagger_gives_the_features_embedding_size_and_the_crf_to_the_
     monkeypatch.setattr(
         sys,
         "argv",
-        [path, "date", "train", "--architecture", "CustomBidLSTM_CRF_FEATURES", "--input", "date.train", *arguments],
+        [path, "date", action, "--architecture", "CustomBidLSTM_CRF_FEATURES", "--input", "date.train", *arguments],
     )
 
     runpy.run_path(path, run_name="__main__")
 
     (model,) = fake_model.built
+    return model
+
+
+@pytest.mark.parametrize(
+    "arguments, features_embedding_size, use_chain_crf",
+    [
+        ([], None, None),
+        (["--features-embedding-size", "0", "--no-chain-crf"], 0, False),
+        (["--chain-crf"], None, True),
+    ],
+)
+def test_the_grobid_tagger_gives_the_features_embedding_size_and_the_crf_to_the_model(
+    arguments, features_embedding_size, use_chain_crf, fake_model, monkeypatch, tmp_path
+):
+    model = grobid_model(arguments, fake_model, monkeypatch, tmp_path)
     assert model.kwargs["features_embedding_size"] == features_embedding_size
     assert model.kwargs["use_chain_crf"] == use_chain_crf
     assert model.calls == ["train", "save"]
+
+
+@pytest.mark.parametrize("action", ["train", "train_eval"])
+@pytest.mark.parametrize(
+    "arguments, rates",
+    [
+        ([], (0.5, 0.5, 0, 0)),
+        (
+            "--dropout 0.1 --recurrent-dropout 0.2 --char-input-dropout 0.3 --char-lstm-dropout 0.4".split(),
+            (0.1, 0.2, 0.3, 0.4),
+        ),
+    ],
+)
+def test_the_grobid_tagger_gives_the_dropout_rates_to_the_model(
+    action, arguments, rates, fake_model, monkeypatch, tmp_path
+):
+    model = grobid_model(arguments, fake_model, monkeypatch, tmp_path, action)
+    names = ("dropout", "recurrent_dropout", "char_input_dropout", "char_lstm_dropout")
+    assert tuple(model.kwargs[name] for name in names) == rates
+
+
+@pytest.mark.parametrize("rate", ["1", "-0.1", "30%"])
+def test_the_grobid_tagger_refuses_what_is_not_a_dropout_rate(rate, monkeypatch, capsys):
+    assert run("grobidTagger", ["date", "train", f"--char-lstm-dropout={rate}"], monkeypatch) == 2
+    assert "Expected a rate" in capsys.readouterr().err
