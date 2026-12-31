@@ -1084,12 +1084,12 @@ class CustomBidLSTM_CRF_FEATURES(BaseSequenceLabeler):
             config.word_embedding_size + self.char_encoder.output_size + features_size + nb_continuous_features(config)
         )
 
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)

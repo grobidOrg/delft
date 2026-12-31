@@ -199,7 +199,7 @@ class TestCharacterAndCasingEmbeddingInitialisation:
 class TestRecurrentDropout:
     """The dropout of nn.LSTM and nn.GRU does nothing in a single layer: the models trained without one."""
 
-    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if name.startswith("Bid")])
+    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if "Bid" in name])
     def test_should_drop_the_recurrent_state_of_the_word_level_layers(self, architecture):
         config = get_model_config(architecture)
         config.recurrent_dropout = 0.5
