@@ -32,6 +32,7 @@ The submitter assumes an [enroot](https://github.com/NVIDIA/enroot)/Pyxis contai
 
 ```sh
 ./scripts/train_distributed_array.sh {train|train-eval|nfold|bert|bert-eval|license} [EMBEDDING]
+./scripts/train_distributed_array.sh grobid [EMBEDDING]
 ./scripts/train_distributed_array.sh sweep MODEL [--flag value[,value...] ...]
 ```
 
@@ -59,9 +60,10 @@ ModernBERT, DeBERTa-v3 and LinkBERT, all with the `BERT_CRF` architecture.
 | `license` | license classifier × `gru` | 1 | `licenseClassifier train` |
 
 The static-embedding profiles (`train`, `train-eval`, `nfold`, `license`) take an optional embedding
-name after the profile and default to `glove-840B`. `none` trains without pre-trained word
-embeddings: on the character features alone for the GROBID models, and with word embeddings
-learned from the training texts for the license classifier. The `header` and `citation`
+name after the profile (or in `EMBEDDING`). Without one, they train without pre-trained word
+embeddings (`none`): on the character features alone for the GROBID models, and with word
+embeddings learned from the training texts for the license classifier. Give one, e.g.
+`glove-840B`, to train with pre-trained word embeddings. The `header` and `citation`
 models get `--num-workers 6`, plus `--max-sequence-length 3000` in the `train` profile.
 
 `nfold` is `train-eval` with n-fold cross-validation: every task trains `FOLD_COUNT` models
@@ -98,8 +100,108 @@ A profile is adjusted from the environment:
 | `ARCHITECTURES` | Space-separated architectures in place of the four BidLSTM ones (`train`, `train-eval`, `nfold`) or of `gru` (`license`). |
 | `TRANSFORMERS` | Space-separated transformers in place of the five default ones (`bert`, `bert-eval`). |
 | `INCREMENTAL=true` | Add `--incremental` to every task, to continue training the models already saved. |
+| `ITERATIONS` | `train`, `bert` and `grobid` only: chain that many trainings in every task, see below (default: 1, and 3 for `grobid`). |
+| `BATCH_SIZE` | Batch size of every task (`--batch-size`), in place of the one `grobidTagger` picks for each model. |
+| `MAX_SEQUENCE_LENGTH` | Maximum sequence length of every task (`--max-sequence-length`, `--maxlen` for `license`), in place of the one `grobidTagger` picks for each model and of the 3000 of `header` and `citation` in the `train` profile. |
+| `INPUT` | The file to train on, whatever its name, when a single model is selected; in place of `TRAIN_DIR`. Not for `license`. |
+| `TRAIN_DIR` | Directory of the `<model>.train` (or `.train.gz`) files to train on, passed with `--input`, in place of the latest `data/sequenceLabelling/grobid/<model>/<model>-YYMMDD.train`. Not for `license`. |
+| `EXTRA_ARGS` | Further options for every training, as one string: `EXTRA_ARGS="--max-epoch 50 --patience 10"`. |
 | `FOLD_COUNT` | Folds of the `nfold` profile, at least 2 (default: 10). |
 | `SUFFIX` | Appended to the name of every model of the run, after the transformer for the `bert` profiles: `SUFFIX=v2` gives `grobid-date-BidLSTM_CRF-v2`. Use it to train a second set without overwriting the first. |
+
+Before submitting, and with `DRY_RUN=true`, the script prints the settings and the training file
+of every model: check there that the run uses the data you expect. It stops when a model named
+in `MODELS`, or any model with `TRAIN_DIR`, has no training file, and when an option of the
+tagger is given as a variable it does not read (`MAX_EPOCH`, `PATIENCE`...), which would
+otherwise be ignored. It also stops when the application of the checkout does not have an option
+given in `EXTRA_ARGS` or in a sweep. It warns when a training from scratch replaces a model committed in git.
+
+### Retraining the models of GROBID
+
+```sh
+# every model, or a selection of models and architectures
+./scripts/train_distributed_array.sh grobid
+TASKS="header citation:BidLSTM_CRF_FEATURES" ./scripts/train_distributed_array.sh grobid
+```
+
+The `grobid` profile trains the models that GROBID ships, each with its own architecture, batch
+size and maximum sequence length, from the table `GROBID_TASKS` at the top of the script. Its
+defaults are not those of the other profiles:
+
+| | `grobid` | other profiles |
+|---|---|---|
+| Embeddings | `glove-840B` | `none` |
+| Trainings per task (`ITERATIONS`) | 3, see [below](#chained-incremental-trainings) | 1 |
+| Time limit of a task (`TIME_LIMIT`) | 3 days | 1 day |
+| Tasks at once (`MAX_PARALLEL_JOBS`) | 14 | 4 |
+
+- `TASKS` selects rows of the table, as `<model>` for all its architectures or
+  `<model>:<architecture>`, in place of `MODELS` and `ARCHITECTURES`. The tasks keep the order of
+  the table. For another model or architecture, add a row.
+- A model name is matched exactly: `header` does not select `header-article-light`. An
+  architecture alone selects nothing: write `<model>:<architecture>` for each model.
+- `BATCH_SIZE` and `MAX_SEQUENCE_LENGTH` replace the values of the table for every selected task.
+- `OUTPUT_DIR` is where the models are saved (default: `data/models/grobid-retrain-<timestamp>`),
+  under the names of `grobid-home/models`. The model of iteration N is in
+  `OUTPUT_DIR/iter<N>/<model>-<architecture>`, ready to be copied to GROBID; the one directly in
+  `OUTPUT_DIR` is the working copy. Give the `OUTPUT_DIR` of an earlier run to resume it, and a
+  new one to train on other data: finished iterations are not run again.
+- `WANDB=true` logs the trainings to Weights & Biases. `INPUT`, `TRAIN_DIR`, `TEST_DIR`,
+  `SUFFIX` and `EXTRA_ARGS` work as for the other profiles.
+
+```sh
+# one training from scratch, with more epochs and more patience
+ITERATIONS=1 TASKS=citation EXTRA_ARGS="--max-epoch 80 --patience 10" \
+    ./scripts/train_distributed_array.sh grobid
+
+# one model on a file of any name, saved apart
+INPUT=/path/to/reference-segmenter-new.train TASKS=reference-segmenter \
+    OUTPUT_DIR=data/models/reference-segmenter-new ./scripts/train_distributed_array.sh grobid
+
+# run tasks 3 and 5 again: the same TASKS and OUTPUT_DIR as the first time, since the indexes
+# are those of the selected tasks
+ARRAY_SPEC=3,5 TASKS="header header-article-light header-article-light-ref" \
+    OUTPUT_DIR=data/models/grobid-retrain-headers ./scripts/train_distributed_array.sh grobid
+
+# then, for GROBID
+cp -r data/models/grobid-retrain-headers/iter2/header-BidLSTM_CRF_FEATURES \
+    /path/to/grobid/grobid-home/models/
+```
+
+The script is the same on `dev` (PyTorch) and on `master` (TensorFlow), so the same command
+submits the same trainings from either checkout. **The training files of the two branches can
+differ**, though: to compare the two, give both the same directory with `TRAIN_DIR`.
+
+### Chained incremental trainings
+
+```sh
+ITERATIONS=3 TEST_DIR=/netscratch/lfoppiano/delft/data/grobid-test MODELS="header citation" \
+    TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh train glove-840B
+```
+
+With `ITERATIONS=N` (profiles `train`, `bert` and `grobid`), every task trains its model N times in a
+row: the first training starts from scratch (or from the saved model with `INCREMENTAL=true`),
+every next one adds `--incremental` and continues from the copy of the previous one, with
+`--input-model ITERATION_DIR/iter<N-1>`. After each training, the model is copied from
+`data/models/sequenceLabelling` to `ITERATION_DIR/iter<N>/<model name>` (default: `data/models/iterations/<profile>_<timestamp>`,
+relative to the checkout), so that every iteration can be compared and kept. With `TEST_DIR`,
+the copy of every iteration is evaluated on `TEST_DIR/<model>.test` with the `eval` action, or
+on `TEST_DIR/<model>.test.gz` when there is no plain file; a model without a test file is not
+evaluated, and a failed evaluation is reported in the log
+without failing the task. A failed training ends the task. A task runs N trainings: raise
+`TIME_LIMIT` to match. `DRY_RUN=true` lists the commands of every iteration.
+
+To resume a run whose tasks failed or reached their time limit, submit it again with the same
+settings and its `ITERATION_DIR`, which the submission printed: every task goes on after the
+last iteration it finished there. Use a new directory to train on other data or with other
+settings, as finished iterations are not run again.
+
+Every iteration runs with the same options, `BATCH_SIZE` and `MAX_SEQUENCE_LENGTH` included.
+The `config.json` of a model keeps the settings of its first training: an incremental
+training loads them from the saved model and saves them back, so `config.json` is the same in
+every `iter<N>` and only the weights change. The maximum sequence length, the embedding and
+the architecture of an incremental training are those of `config.json`, whatever the command
+line says, while its batch size, epochs, learning rate and patience come from the command line.
 
 ### Sweeping the hyper-parameters of one model
 
@@ -160,26 +262,29 @@ Drop `DRY_RUN=true` to submit. The same `--suffix` given to `grobidTagger <model
 ### Examples
 
 ```sh
-# Train every GROBID model × every BidLSTM architecture, 4 jobs at a time
-./scripts/train_distributed_array.sh train
+# Train every GROBID model × every BidLSTM architecture with glove, 4 jobs at a time
+./scripts/train_distributed_array.sh train glove-840B
+
+# The same without pre-trained word embeddings (the default), kept apart with a suffix
+SUFFIX=char-only ./scripts/train_distributed_array.sh train
 
 # The same with another embedding, 8 jobs at a time, without overwriting the glove models
 MAX_PARALLEL_JOBS=8 SUFFIX=fasttext ./scripts/train_distributed_array.sh train fasttext-crawl
 
 # Train and evaluate every model without word embeddings, then with glove, to compare
-SUFFIX=char-only ./scripts/train_distributed_array.sh train-eval none
+SUFFIX=char-only ./scripts/train_distributed_array.sh train-eval
 ./scripts/train_distributed_array.sh train-eval glove-840B
 
 # Train and evaluate the citation model alone, with the four architectures
-MODELS=citation ./scripts/train_distributed_array.sh train-eval
+MODELS=citation ./scripts/train_distributed_array.sh train-eval glove-840B
 
 # 10-fold cross-validation of the header model with the two architectures with features,
 # keeping the models apart from the release ones with a suffix
 MODELS=header ARCHITECTURES="BidLSTM_CRF_FEATURES BidLSTM_ChainCRF_FEATURES" SUFFIX=glove_840B \
     FOLD_COUNT=10 TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh nfold glove-840B
 
-# Continue the training of every model already saved
-INCREMENTAL=true ./scripts/train_distributed_array.sh train
+# Continue the training of every model already saved, with the embedding it was trained with
+INCREMENTAL=true ./scripts/train_distributed_array.sh train glove-840B
 
 # Check what a profile would run, without submitting anything
 DRY_RUN=true ./scripts/train_distributed_array.sh bert
@@ -188,7 +293,7 @@ DRY_RUN=true ./scripts/train_distributed_array.sh bert
 ARRAY_SPEC=3,7,12-15 ./scripts/train_distributed_array.sh bert-eval
 
 # The license classifier with two architectures
-ARCHITECTURES="gru lstm" ./scripts/train_distributed_array.sh license
+ARCHITECTURES="gru lstm" ./scripts/train_distributed_array.sh license glove-840B
 
 # Compare no embeddings, glove and potion on the citation model
 ./scripts/train_distributed_array.sh sweep citation --architecture BidLSTM_CRF_FEATURES \
