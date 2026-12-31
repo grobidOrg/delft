@@ -24,6 +24,8 @@ import torch.nn.functional as F
 
 from delft.textClassification.config import DEFAULT_TRANSFORMER_NAME
 from delft.textClassification.features import features_size, features_vocabulary
+from delft.utilities.keras_init import init_like_keras
+from delft.utilities.recurrent import KerasDropoutGRU, KerasDropoutLSTM
 from delft.utilities.transformer_models import load_transformer
 
 # size of the word vectors when the configuration gives none, and of the word embeddings
@@ -68,6 +70,8 @@ class BaseTextClassifier(nn.Module):
             or DEFAULT_WORD_EMBEDDING_SIZE
         )
         self.dropout_rate = getattr(model_config, "dropout_rate", 0.3)
+        # of the recurrent layers, which drop their inputs with dropout_rate
+        self.recurrent_dropout_rate = getattr(model_config, "recurrent_dropout_rate", self.dropout_rate)
         self.recurrent_units = getattr(model_config, "recurrent_units", 64)
         self.dense_size = getattr(model_config, "dense_size", 32)
 
@@ -200,11 +204,12 @@ class lstm(BaseTextClassifier):
     def __init__(self, model_config, training_config):
         super().__init__(model_config, training_config)
 
-        self.lstm = nn.LSTM(
+        self.lstm = KerasDropoutLSTM(
             self.embed_size,
             self.recurrent_units,
             batch_first=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dropout = nn.Dropout(self.dropout_rate)
         self.dense1 = nn.Linear(self.recurrent_units * 2 + self.features_size, self.dense_size)
@@ -249,12 +254,13 @@ class bidLstm_simple(BaseTextClassifier):
 
         recurrent_units = getattr(model_config, "recurrent_units", 300)
 
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             self.embed_size,
             recurrent_units,
             batch_first=True,
             bidirectional=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dropout = nn.Dropout(self.dropout_rate)
         self.dense1 = nn.Linear(recurrent_units * 4 + self.features_size, self.dense_size)
@@ -350,11 +356,12 @@ class cnn2(BaseTextClassifier):
         self.conv1 = nn.Conv1d(self.embed_size, self.recurrent_units, kernel_size=2, padding="same")
         self.conv2 = nn.Conv1d(self.recurrent_units, self.recurrent_units, kernel_size=2, padding="same")
         self.conv3 = nn.Conv1d(self.recurrent_units, self.recurrent_units, kernel_size=2, padding="same")
-        self.gru = nn.GRU(
+        self.gru = KerasDropoutGRU(
             self.recurrent_units,
             self.recurrent_units,
             batch_first=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dense1 = nn.Linear(self.recurrent_units + self.features_size, self.dense_size)
         self.dense2 = nn.Linear(self.dense_size, self.nb_classes)
@@ -396,11 +403,12 @@ class cnn3(BaseTextClassifier):
     def __init__(self, model_config, training_config):
         super().__init__(model_config, training_config)
 
-        self.gru = nn.GRU(
+        self.gru = KerasDropoutGRU(
             self.embed_size,
             self.recurrent_units,
             batch_first=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.conv1 = nn.Conv1d(self.recurrent_units, self.recurrent_units, kernel_size=2, padding="same")
         self.conv2 = nn.Conv1d(self.recurrent_units, self.recurrent_units, kernel_size=2, padding="same")
@@ -450,11 +458,12 @@ class lstm_cnn(BaseTextClassifier):
     def __init__(self, model_config, training_config):
         super().__init__(model_config, training_config)
 
-        self.lstm = nn.LSTM(
+        self.lstm = KerasDropoutLSTM(
             self.embed_size,
             self.recurrent_units,
             batch_first=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dropout = nn.Dropout(self.dropout_rate)
         self.conv1 = nn.Conv1d(self.recurrent_units, self.recurrent_units, kernel_size=2, padding="same")
@@ -503,19 +512,21 @@ class gru(BaseTextClassifier):
     def __init__(self, model_config, training_config):
         super().__init__(model_config, training_config)
 
-        self.bigru1 = nn.GRU(
+        self.bigru1 = KerasDropoutGRU(
             self.embed_size,
             self.recurrent_units,
             batch_first=True,
             bidirectional=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
-        self.bigru2 = nn.GRU(
+        self.bigru2 = KerasDropoutGRU(
             self.recurrent_units * 2,
             self.recurrent_units,
             batch_first=True,
             bidirectional=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dropout = nn.Dropout(self.dropout_rate)
         self.dense1 = nn.Linear(self.recurrent_units * 4 + self.features_size, self.dense_size)
@@ -557,12 +568,13 @@ class gru_simple(BaseTextClassifier):
     def __init__(self, model_config, training_config):
         super().__init__(model_config, training_config)
 
-        self.bigru = nn.GRU(
+        self.bigru = KerasDropoutGRU(
             self.embed_size,
             self.recurrent_units,
             batch_first=True,
             bidirectional=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dense1 = nn.Linear(self.recurrent_units * 4 + self.features_size, self.dense_size)
         self.dense2 = nn.Linear(self.dense_size, self.nb_classes)
@@ -601,19 +613,21 @@ class gru_lstm(BaseTextClassifier):
     def __init__(self, model_config, training_config):
         super().__init__(model_config, training_config)
 
-        self.bigru = nn.GRU(
+        self.bigru = KerasDropoutGRU(
             self.embed_size,
             self.recurrent_units,
             batch_first=True,
             bidirectional=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             self.recurrent_units * 2,
             self.recurrent_units,
             batch_first=True,
             bidirectional=True,
-            dropout=self.dropout_rate,
+            input_dropout=self.dropout_rate,
+            recurrent_dropout=self.recurrent_dropout_rate,
         )
         self.dropout = nn.Dropout(self.dropout_rate)
         self.dense1 = nn.Linear(self.recurrent_units * 4 + self.features_size, self.dense_size)
@@ -853,30 +867,3 @@ def getModel(model_config, training_config, load_pretrained_weights=True, local_
     model = model_class(model_config, training_config)
     init_like_keras(model)
     return model
-
-
-def init_like_keras(model):
-    """
-    Initialise the dense, convolutional and recurrent layers of ``model`` as Keras does,
-    with which these architectures were tuned: Glorot uniform kernels, orthogonal
-    recurrent kernels, one for each gate, and zero biases. With the PyTorch defaults,
-    the GRU classifiers learnt so slowly that early stopping kept a model of the first
-    epochs, which predicted the most frequent classes only (license classifier).
-    Embedding layers are left as they are.
-    """
-    for module in model.modules():
-        if isinstance(module, (nn.Linear, nn.Conv1d)):
-            nn.init.xavier_uniform_(module.weight)
-            if module.bias is not None:
-                nn.init.zeros_(module.bias)
-        elif isinstance(module, (nn.GRU, nn.LSTM)):
-            gates = 3 if isinstance(module, nn.GRU) else 4
-            for name, parameter in module.named_parameters():
-                if name.startswith("weight_ih"):
-                    for gate in parameter.data.chunk(gates, 0):
-                        nn.init.xavier_uniform_(gate)
-                elif name.startswith("weight_hh"):
-                    for gate in parameter.data.chunk(gates, 0):
-                        nn.init.orthogonal_(gate)
-                else:
-                    nn.init.zeros_(parameter)

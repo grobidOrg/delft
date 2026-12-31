@@ -29,15 +29,16 @@ def _trained(tmp_path, **kwargs):
     return model
 
 
-def _loaded(tmp_path, **kwargs):
-    model = Sequence("incremental-test", max_epoch=1, batch_size=4, device="cpu", nb_workers=0, **kwargs)
+def _loaded(tmp_path, max_epoch=1, **kwargs):
+    model = Sequence("incremental-test", max_epoch=max_epoch, batch_size=4, device="cpu", nb_workers=0, **kwargs)
     model.load(str(tmp_path))
     return model
 
 
 def test_characters_the_model_does_not_know_are_added_to_it(tmp_path):
     _trained(tmp_path)
-    model = _loaded(tmp_path)
+    # enough epochs to learn the labels, whatever weights the model started from
+    model = _loaded(tmp_path, max_epoch=20)
     known = len(model.p.vocab_char)
 
     model.train(np.array([["Ζεύς", "2019"]] * 20, dtype=object), Y, incremental=True)

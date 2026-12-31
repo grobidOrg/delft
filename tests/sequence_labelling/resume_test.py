@@ -99,6 +99,29 @@ class TestResuming:
         _train(_sequence(3), callbacks=[lambda epoch, logs: rates.append(logs["learning_rate"])])
         assert rates == [pytest.approx(0.0001)]
 
+    @pytest.mark.parametrize("lr_schedule", ["plateau", "exponential"])
+    def test_the_schedule_of_the_learning_rate_goes_on_after_an_interruption(self, tmp_path, lr_schedule):
+        rates, resumed_rates = [], []
+
+        def interrupt(epoch, logs):
+            if epoch == 3:
+                raise KeyboardInterrupt
+
+        set_random_seed(3)
+        uninterrupted = _sequence(5, lr_schedule=lr_schedule)
+        uninterrupted.train(
+            X, Y, x_valid=X_VALID, y_valid=Y_VALID, callbacks=[lambda epoch, logs: rates.append(logs["learning_rate"])]
+        )
+
+        set_random_seed(3)
+        with pytest.raises(KeyboardInterrupt):
+            _train(_sequence(5, lr_schedule=lr_schedule), callbacks=[interrupt])
+        resumed = _sequence(5, lr_schedule=lr_schedule)
+        _train(resumed, callbacks=[lambda epoch, logs: resumed_rates.append(logs["learning_rate"])])
+
+        assert resumed_rates == pytest.approx(rates[2:])
+        _assert_same_weights(_weights(resumed), _weights(uninterrupted))
+
     def test_a_training_stopped_early_is_not_trained_again(self, tmp_path):
         _train(_sequence(2))
         state = TrainingState(_state_dir(tmp_path)).load()
