@@ -96,6 +96,36 @@ def test_settings_that_would_be_ignored_are_refused(submit, profile, settings, m
     assert message in result.stderr
 
 
+@pytest.mark.parametrize("profile, selection", [("grobid", "TASKS"), ("train", "MODELS")])
+def test_input_is_the_training_file_of_one_model(submit, tmp_path, profile, selection):
+    data = tmp_path / "header-new-261231.train"
+    settings = {selection: "header", "TRAIN_DIR": "", "INPUT": str(data)}
+
+    missing = submit(profile, **settings)
+    data.touch()
+    result = submit(profile, **settings)
+
+    assert missing.returncode == 2 and str(data) in missing.stderr
+    assert all(re.findall(r"--input (\S+)", command) == [str(data)] for command in commands(result))
+    assert re.search(rf"^  header +{re.escape(str(data))}$", result.stdout, flags=re.MULTILINE)
+
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [
+        ({"TASKS": "header citation", "TRAIN_DIR": ""}, "2 are selected"),
+        ({"TASKS": "header"}, "INPUT and TRAIN_DIR both"),
+        ({"TASKS": "header", "INPUT": "", "EXTRA_ARGS": "--max-epoch 1 --input /a.train"}, "use INPUT"),
+        ({"TASKS": "header", "INPUT": "", "EXTRA_ARGS": "--input=/a.train"}, "use INPUT"),
+    ],
+)
+def test_an_ambiguous_input_is_refused(submit, tmp_path, settings, message):
+    result = submit("grobid", **{"INPUT": str(tmp_path / "train" / "header.train"), **settings})
+
+    assert result.returncode == 2
+    assert message in result.stderr
+
+
 def test_the_other_profiles_keep_their_defaults(submit):
     (command,) = commands(submit("train", MODELS="date", ARCHITECTURES="BidLSTM_CRF"))
 
@@ -126,6 +156,8 @@ def test_a_submitted_task_runs_the_commands_of_the_dry_run(submit, tmp_path):
         "MAX_SEQUENCE_LENGTH": "2000",
         "EXTRA_ARGS": "--max-epoch 1",
         "PYTHON_BIN": str(python),
+        "TRAIN_DIR": "",
+        "INPUT": str(tmp_path / "train" / "header.train"),
     }
     expected = commands(submit("grobid", **settings))[2:]
 

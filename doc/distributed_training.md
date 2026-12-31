@@ -103,6 +103,7 @@ A profile is adjusted from the environment:
 | `ITERATIONS` | `train`, `bert` and `grobid` only: chain that many trainings in every task, see below (default: 1, and 3 for `grobid`). |
 | `BATCH_SIZE` | Batch size of every task (`--batch-size`), in place of the one `grobidTagger` picks for each model. |
 | `MAX_SEQUENCE_LENGTH` | Maximum sequence length of every task (`--max-sequence-length`, `--maxlen` for `license`), in place of the one `grobidTagger` picks for each model and of the 3000 of `header` and `citation` in the `train` profile. |
+| `INPUT` | The file to train on, whatever its name, when a single model is selected; in place of `TRAIN_DIR`. Not for `license`. |
 | `TRAIN_DIR` | Directory of the `<model>.train` (or `.train.gz`) files to train on, passed with `--input`, in place of the latest `data/sequenceLabelling/grobid/<model>/<model>-YYMMDD.train`. Not for `license`. |
 | `EXTRA_ARGS` | Further options for every training, as one string: `EXTRA_ARGS="--max-epoch 50 --patience 10"`. |
 | `FOLD_COUNT` | Folds of the `nfold` profile, at least 2 (default: 10). |
@@ -145,13 +146,17 @@ defaults are not those of the other profiles:
   `OUTPUT_DIR/iter<N>/<model>-<architecture>`, ready to be copied to GROBID; the one directly in
   `OUTPUT_DIR` is the working copy. Give the `OUTPUT_DIR` of an earlier run to resume it, and a
   new one to train on other data: finished iterations are not run again.
-- `WANDB=true` logs the trainings to Weights & Biases. `TRAIN_DIR`, `TEST_DIR`, `SUFFIX` and
-  `EXTRA_ARGS` work as for the other profiles.
+- `WANDB=true` logs the trainings to Weights & Biases. `INPUT`, `TRAIN_DIR`, `TEST_DIR`,
+  `SUFFIX` and `EXTRA_ARGS` work as for the other profiles.
 
 ```sh
 # one training from scratch, with more epochs and more patience
 ITERATIONS=1 TASKS=citation EXTRA_ARGS="--max-epoch 80 --patience 10" \
     ./scripts/train_distributed_array.sh grobid
+
+# one model on a file of any name, saved apart
+INPUT=/path/to/reference-segmenter-new.train TASKS=reference-segmenter \
+    OUTPUT_DIR=data/models/reference-segmenter-new ./scripts/train_distributed_array.sh grobid
 
 # run tasks 3 and 5 again: the same TASKS and OUTPUT_DIR as the first time, since the indexes
 # are those of the selected tasks
