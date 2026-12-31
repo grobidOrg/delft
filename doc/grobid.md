@@ -2,6 +2,8 @@
 
 [GROBID](https://github.com/kermitt2/grobid) uses a cascade of sequence labeling models to parse complete documents. The particularity of these models is to use joint text and layout fatures to identify document structures more accurately. The script `delft/applications/grobidTagger.py` allows the creation of various GROBID models to be used by the GROBID services for parsing various structures such as document headers, references, affiliations, authors, dates, etc.
 
+To retrain several GROBID models at once on a SLURM cluster, see [Training on a cluster](distributed_training.md).
+
 ## General command line for training GROBID models in DeLFT
 
 ```
