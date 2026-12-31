@@ -199,7 +199,7 @@ class TestCharacterAndCasingEmbeddingInitialisation:
 class TestRecurrentDropout:
     """The dropout of nn.LSTM and nn.GRU does nothing in a single layer: the models trained without one."""
 
-    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if name.startswith("Bid")])
+    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if "Bid" in name])
     def test_should_drop_the_recurrent_state_of_the_word_level_layers(self, architecture):
         config = get_model_config(architecture)
         config.recurrent_dropout = 0.5
@@ -213,6 +213,36 @@ class TestRecurrentDropout:
             assert isinstance(layer, (KerasDropoutGRU, KerasDropoutLSTM))
             assert layer.recurrent_dropout == 0.5
             assert layer.input_dropout == 0
+
+
+class TestCharacterDropout:
+    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if "Bid" in name and "CNN" not in name])
+    def test_should_give_the_rates_of_the_configuration_to_the_character_encoder(self, architecture):
+        config = get_model_config(architecture)
+        config.char_input_dropout, config.char_lstm_dropout = 0.2, 0.3
+        config.features_indices = [0]
+        layer = MODEL_REGISTRY[architecture](config, NTAGS).char_encoder.bilstm
+        assert (layer.input_dropout, layer.recurrent_dropout) == (0.2, 0.3)
+
+    @pytest.mark.parametrize("mask_zero", [True, False])
+    @pytest.mark.parametrize("rates", [{"input_dropout": 0.5}, {"recurrent_dropout": 0.5}])
+    def test_should_only_drop_in_training(self, mask_zero, rates):
+        torch.manual_seed(1)
+        plain = CharacterEncoder(CHAR_VOCAB_SIZE, 4, 8, mask_zero=mask_zero)
+        dropping = CharacterEncoder(CHAR_VOCAB_SIZE, 4, 8, mask_zero=mask_zero, **rates)
+        dropping.load_state_dict(plain.state_dict())
+        # one token longer than the other, and a padded one
+        characters = torch.tensor([[[1, 2, 3], [2, 1, 0], [0, 0, 0]]])
+
+        assert torch.equal(plain.train()(characters), plain.eval()(characters))
+        assert torch.equal(dropping.eval()(characters), plain(characters))
+        encoded = dropping.train()(characters)
+        assert encoded.shape == (1, 3, 16)
+        assert not torch.allclose(encoded, plain(characters))
+        if mask_zero:
+            assert not encoded[0, 2].any()
+        encoded.sum().backward()
+        assert dropping.char_embeddings.weight.grad.abs().sum() > 0
 
 
 class TestGetTokenMask:
@@ -302,12 +332,14 @@ class TestBidLSTMCRF:
 
 # The architectures whose Keras counterparts masked padded tokens, via the
 # character embedding's mask_zero=True propagating into the word-level RNN
+# (and CustomBidLSTM_CRF_FEATURES, which masks them the same way)
 TOKEN_MASKED_ARCHITECTURES = [
     "BidLSTM",
     "BidLSTM_CRF",
     "BidGRU_CRF",
     "BidLSTM_CRF_CASING",
     "BidLSTM_CRF_FEATURES",
+    "CustomBidLSTM_CRF_FEATURES",
 ]
 
 
@@ -325,7 +357,7 @@ def _get_inputs(architecture: str, word_input: torch.Tensor, char_input: torch.T
     batch_size, sequence_length = char_input.shape[:2]
     if architecture == "BidLSTM_CRF_CASING":
         inputs["casing_input"] = torch.ones(batch_size, sequence_length, dtype=torch.long)
-    if architecture == "BidLSTM_CRF_FEATURES":
+    if architecture in ("BidLSTM_CRF_FEATURES", "CustomBidLSTM_CRF_FEATURES"):
         inputs["features_input"] = torch.ones(batch_size, sequence_length, 1, dtype=torch.long)
     return inputs
 
